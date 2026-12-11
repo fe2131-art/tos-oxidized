@@ -1,0 +1,250 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Oxidized image
+    # (oxidized/oxidized on
+    # Docker Hub, the Oxidized
+    # project's own image,
+    # built by its GitHub CI),
+    # version-pinned to the
+    # 0.38.1 tag for amd64 and
+    # arm64 (verified from the
+    # Docker Hub API), not
+    # latest. The image is
+    # bundled unmodified.
+    # Oxidized is Apache-2.0
+    # licensed (see the bundled
+    # upstream-LICENSE.txt),
+    # bundled gems under their
+    # own licences, and the
+    # Oxidized name is a
+    # trademark of its owner
+    # (see the .lang, disclosed
+    # in all 26 languages). It
+    # backs up network device
+    # configurations in one
+    # container on this one
+    # port. There is no external
+    # database: the config,
+    # router.db device list and
+    # fetched device configs
+    # are files in the TOS data
+    # folder (below).
+    image: oxidized/oxidized:0.38.1
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is
+    # mounted at the image's
+    # own config directory
+    # /home/oxidized/.config/
+    # oxidized. On first start
+    # the wrapper below seeds a
+    # sample config and
+    # router.db there if they
+    # are absent (an empty
+    # folder otherwise crashes
+    # Oxidized with "source
+    # returns no usable nodes",
+    # verified live), so edit
+    # those two files in the
+    # data folder to list your
+    # devices and credentials,
+    # then restart the app.
+    # Privacy: the config and
+    # router.db hold device
+    # credentials in plain text
+    # and configs/ holds every
+    # fetched device
+    # configuration, which may
+    # itself contain secrets;
+    # anyone who can read the
+    # app data folder can read
+    # all of it. Keep the
+    # folder private and back
+    # it up. Deleting the app
+    # data folder deletes the
+    # config, device list and
+    # all backed-up configs
+    # (disclosed in all 26
+    # languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/home/oxidized/.config/oxidized
+    # Web UI and REST API only
+    # (8888 inside the
+    # container, Oxidized's own
+    # port) at <NAS>:18475.
+    # WARNING: Oxidized has NO
+    # built-in authentication
+    # and this package adds
+    # none: anyone who can
+    # reach this port can read
+    # the device list and every
+    # backed-up device
+    # configuration and trigger
+    # fetches without logging
+    # in. Trusted LAN only,
+    # never expose it to the
+    # internet (see the .lang,
+    # disclosed in all 26
+    # languages). This is the
+    # only published port.
+    ports:
+      - "18475:8888"
+    # Timezone and a loopback
+    # proxy bypass only. No
+    # credential is packaged:
+    # the seeded sample config
+    # contains the placeholder
+    # device username/password
+    # "oxidized"/"change-me"
+    # and one sample device
+    # 192.0.2.1 (TEST-NET
+    # documentation address)
+    # in router.db; replace
+    # them with your real
+    # devices and credentials
+    # before use (disclosed in
+    # all 26 languages).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+    # user: "0:0" is the
+    # upstream image's own
+    # design: dumb-init and
+    # runit start as root, the
+    # wrapper chowns the data
+    # folder to the image user
+    # oxidized (uid/gid
+    # 30000:30000), and the
+    # upstream runit service
+    # then drops to that user
+    # with gosu before execing
+    # Oxidized, so Oxidized
+    # itself never runs as
+    # root. Root only affects
+    # file ownership inside the
+    # mounted data folder. No
+    # privileged mode, host
+    # networking or device
+    # access is needed (8888 is
+    # above the privileged
+    # port range). This root
+    # reason is disclosed in
+    # the .lang in all 26
+    # languages and in the
+    # submission Remarks.
+    user: "0:0"
+    # Third-party API
+    # disclosure: Oxidized
+    # connects out to the
+    # network devices the
+    # administrator lists in
+    # router.db, over SSH and
+    # Telnet (input default
+    # "ssh, telnet" in the
+    # seeded config), using the
+    # device credentials stored
+    # in plain text in the
+    # config / router.db in the
+    # app data folder; it also
+    # resolves device hostnames
+    # via DNS. Until the sample
+    # device is replaced it
+    # periodically tries SSH/
+    # Telnet to 192.0.2.1, a
+    # TEST-NET documentation
+    # address that routes
+    # nowhere. No other
+    # third-party API calls, no
+    # analytics or telemetry,
+    # and no data is sent
+    # anywhere except the
+    # configured devices
+    # themselves. Optional
+    # upstream hooks (Slack,
+    # email, remote Git, AWS)
+    # are not configured in
+    # the seeded config. This
+    # is disclosed in the .lang
+    # in all 26 languages.
+    # Wrapper: seed a sample
+    # config and router.db on
+    # first start only (never
+    # overwriting existing
+    # files), chown the data
+    # folder to the image user,
+    # then exec the upstream
+    # entrypoint (dumb-init +
+    # runit) unchanged. The
+    # seeded config enables the
+    # oxidized-web extension on
+    # 0.0.0.0:8888, CSV source
+    # router.db, file output to
+    # configs/ in the data
+    # folder, hourly fetches.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        D=/home/oxidized/.config/oxidized
+        mkdir -p "$D/configs"
+        if [ ! -f "$D/config" ]; then
+        cat > "$D/config" <<'YAML'
+        ---
+        username: oxidized
+        password: change-me
+        model: junos
+        interval: 3600
+        timeout: 20
+        retries: 3
+        input:
+          default: ssh, telnet
+        output:
+          default: file
+          file:
+            directory: "/home/oxidized/.config/oxidized/configs"
+        source:
+          default: csv
+          csv:
+            file: "/home/oxidized/.config/oxidized/router.db"
+            delimiter: !ruby/regexp /:/
+            map:
+              name: 0
+              model: 1
+        extensions:
+          oxidized-web:
+            load: true
+            listen: 0.0.0.0
+            port: 8888
+        YAML
+        fi
+        if [ ! -f "$D/router.db" ]; then
+        printf '# hostname:model - replace the sample line below with your devices\n192.0.2.1:ios\n' > "$D/router.db"
+        fi
+        chown -R 30000:30000 "$D"
+        exec /usr/bin/dumb-init -- runsvdir -P /etc/service
+    # Healthcheck: the image
+    # ships curl, so the probe
+    # HTTP-GETs / on the web
+    # port with curl -f: exit
+    # 0 when Oxidized serves
+    # HTTP (its 302 redirect
+    # to /nodes counts), exit
+    # non-zero when nothing
+    # listens (verified live).
+    # start_period covers the
+    # first-start seeding and
+    # device-list load.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8888/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18475
+    protocol: http
