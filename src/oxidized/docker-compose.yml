@@ -109,75 +109,51 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - no_proxy=127.0.0.1,localhost
-    # user: "0:0" is the
-    # upstream image's own
-    # design: dumb-init and
-    # runit start as root, the
-    # wrapper chowns the data
-    # folder to the image user
-    # oxidized (uid/gid
-    # 30000:30000), and the
-    # upstream runit service
-    # then drops to that user
-    # with gosu before execing
-    # Oxidized, so Oxidized
-    # itself never runs as
-    # root. Root only affects
-    # file ownership inside the
-    # mounted data folder. No
-    # privileged mode, host
-    # networking or device
-    # access is needed (8888 is
-    # above the privileged
-    # port range). This root
-    # reason is disclosed in
-    # the .lang in all 26
-    # languages and in the
-    # submission Remarks.
-    user: "0:0"
+    # V1 remediation 2026-12-15 (campaign batch B4): runs as
+    # uid/gid 30000:30000 (oxidized), the image's own user.
+    # The TOS installer chowns the app data folder to this
+    # UID, so the wrapper no longer needs root to chown it;
+    # the upstream runit service is bypassed (see the wrapper
+    # below): dumb-init runs as this user now.
+    user: "30000:30000"
     # Third-party API
     # disclosure: Oxidized
-    # connects out to the
-    # network devices the
-    # administrator lists in
-    # router.db, over SSH and
-    # Telnet (input default
-    # "ssh, telnet" in the
-    # seeded config), using the
-    # device credentials stored
-    # in plain text in the
-    # config / router.db in the
-    # app data folder; it also
-    # resolves device hostnames
-    # via DNS. Until the sample
-    # device is replaced it
-    # periodically tries SSH/
-    # Telnet to 192.0.2.1, a
-    # TEST-NET documentation
-    # address that routes
-    # nowhere. No other
-    # third-party API calls, no
-    # analytics or telemetry,
-    # and no data is sent
-    # anywhere except the
-    # configured devices
-    # themselves. Optional
-    # upstream hooks (Slack,
-    # email, remote Git, AWS)
-    # are not configured in
-    # the seeded config. This
-    # is disclosed in the .lang
+    # connects over SSH and
+    # Telnet to the devices in
+    # router.db, using
+    # credentials stored in
+    # plain text in the data
+    # folder, and resolves
+    # hostnames via DNS. Until
+    # the sample device
+    # 192.0.2.1 is replaced it
+    # keeps trying that TEST-NET
+    # address. Slack, email and
+    # remote-Git hooks are not
+    # configured; no telemetry.
+    # Note: Oxidized has no
+    # authentication, so anyone
+    # reaching the port can read
+    # the device list and every
+    # saved configuration and
+    # trigger fetches; trusted
+    # LAN only. This is
+    # disclosed in the .lang
     # in all 26 languages.
     # Wrapper: seed a sample
     # config and router.db on
     # first start only (never
     # overwriting existing
-    # files), chown the data
-    # folder to the image user,
-    # then exec the upstream
-    # entrypoint (dumb-init +
-    # runit) unchanged. The
-    # seeded config enables the
+    # files), then exec
+    # oxidized directly
+    # (dumb-init as PID 1,
+    # runit bypassed: the
+    # upstream runit service
+    # cannot start as uid 30000
+    # and its companion
+    # services are no-ops
+    # here). The seeded config
+    # enables the
     # oxidized-web extension on
     # 0.0.0.0:8888, CSV source
     # router.db, file output to
@@ -189,6 +165,7 @@ services:
       - |
         set -e
         D=/home/oxidized/.config/oxidized
+        export HOME=/home/oxidized
         mkdir -p "$D/configs"
         if [ ! -f "$D/config" ]; then
         cat > "$D/config" <<'YAML'
@@ -223,8 +200,20 @@ services:
         if [ ! -f "$D/router.db" ]; then
         printf '# hostname:model - replace the sample line below with your devices\n192.0.2.1:ios\n' > "$D/router.db"
         fi
-        chown -R 30000:30000 "$D"
-        exec /usr/bin/dumb-init -- runsvdir -P /etc/service
+        # Runs as uid 30000 already (user: above); the old
+        # chown is removed. The config files are created by
+        # this user, so they are already owned by 30000.
+        # runit bypass: the upstream runit scripts cannot run
+        # as uid 30000 (runsv cannot mkdir supervise/ under
+        # root-owned /etc/service, and the final gosu fails
+        # on setgroups EPERM), and the two companion services
+        # are no-ops here (CONFIG_RELOAD_INTERVAL and
+        # UPDATE_CA_CERTIFICATES are both unset, so each just
+        # sleeps forever). Oxidized is therefore execed
+        # directly; a stale pid file would make it exit(1),
+        # so remove it first, as the runit script did.
+        rm -f "$D/pid"
+        exec /usr/bin/dumb-init -- oxidized
     # Healthcheck: the image
     # ships curl, so the probe
     # HTTP-GETs / on the web
